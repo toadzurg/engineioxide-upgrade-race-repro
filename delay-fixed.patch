@@ -1,0 +1,37 @@
+--- a/src/transport/polling.rs
++++ b/src/transport/polling.rs
+@@ -92,7 +92,24 @@
+         return Err(Error::TransportMismatch);
+     }
+ 
+-    if socket.is_upgrading() {
++    // Repro only: stall this worker thread here, as a preemption would, for the number of
++    // milliseconds in EIO_RACE_DELAY_MS (default 0, no stall).
++    {
++        static DELAY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
++        let ms = *DELAY.get_or_init(|| {
++            std::env::var("EIO_RACE_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
++        });
++        if ms > 0 {
++            std::thread::sleep(std::time::Duration::from_millis(ms));
++        }
++    }
++
++    // Proposed fix: take the lock before looking at the upgrade flag. The upgrade sets the flag
++    // and then takes this lock, so a poll that finds the lock taken by the upgrade always sees
++    // the flag. Upstream looks at the flag first, so a poll that comes in just as the upgrade
++    // starts finds no flag, then a taken lock, and the session closes as "multiple polling".
++    let rx = socket.internal_rx.try_lock();
++    if socket.is_upgrading() || (rx.is_err() && !socket.is_http()) {
+         #[cfg(feature = "tracing")]
+         tracing::debug!(?sid, "socket is upgrading, sending NOOP packet");
+ 
+@@ -104,7 +121,7 @@
+ 
+     // If the socket is already locked, it means that the socket is being used by another request
+     // In case of multiple http polling, session should be closed
+-    let mut rx = match socket.internal_rx.try_lock() {
++    let mut rx = match rx {
+         Ok(s) => s,
+         Err(_) => {
+             socket.close(DisconnectReason::MultipleHttpPollingError);

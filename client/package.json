@@ -1,0 +1,11 @@
+{
+  "name": "upgrade-race-repro-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node stress.mjs"
+  },
+  "dependencies": {
+    "socket.io-client": "4.8.1"
+  }
+}

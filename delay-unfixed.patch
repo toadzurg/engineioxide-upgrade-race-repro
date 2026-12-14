@@ -1,0 +1,21 @@
+--- a/src/transport/polling.rs
++++ b/src/transport/polling.rs
+@@ -102,6 +102,18 @@
+         return Ok(http_response(StatusCode::OK, data, is_binary));
+     }
+ 
++    // Repro only: stall this worker thread here, as a preemption would, for the number of
++    // milliseconds in EIO_RACE_DELAY_MS (default 0, no stall).
++    {
++        static DELAY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
++        let ms = *DELAY.get_or_init(|| {
++            std::env::var("EIO_RACE_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
++        });
++        if ms > 0 {
++            std::thread::sleep(std::time::Duration::from_millis(ms));
++        }
++    }
++
+     // If the socket is already locked, it means that the socket is being used by another request
+     // In case of multiple http polling, session should be closed
+     let mut rx = match socket.internal_rx.try_lock() {
